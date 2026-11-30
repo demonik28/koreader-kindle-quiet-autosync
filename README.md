@@ -19,7 +19,7 @@ With auto sync on, the stock plugins sync when you open a book, when the Kindle 
 Every automatic sync (open book = pull, sleep = push, wake = pull) runs as one quiet sequence:
 
 1. **Wake-up only:** wait until `lipc-get-prop com.lab126.wifid cmState` answers, plus 3 s.
-2. If Wi-Fi is off, switch it on.
+2. If Wi-Fi is off, switch it on. If Wi-Fi is up but KOReader never asked for it, restart it first. After a hibernation wake-up or a `wifid` restart, the Kindle reconnects to a known network by itself, and that connection may not work until Wi-Fi is switched on properly.
 3. Wait until the sync server answers. `curl` runs in the background, any HTTP status counts, for up to 60 s. This helps with servers behind a VPN (Tailscale etc.) or a slow DNS.
 4. Pull or push.
 5. **Switch Wi-Fi off again**, unless *you* switched it on yourself, with the Wi-Fi toggle in the menu or a gesture (e.g. for SSH). Anything else that brought Wi-Fi up gets switched off at the end. That covers overlapping syncs and the Kindle reconnecting by itself during a wake-up.
@@ -44,7 +44,7 @@ KOReader stays responsive the whole time: nothing blocks the UI while waiting.
    ```sh
    grep autosync-quiet /mnt/us/koreader/crash.log
    ```
-   - `patched kosync (v1.0)` / `patched cwasync (v1.0)` means it's active.
+   - `patched kosync (v1.1)` / `patched cwasync (v1.1)` means it's active.
    - `NOT patching …` means KOReader or the plugin changed, so the patch stays out of the way.
 
 A typical wake-up then looks like this:
