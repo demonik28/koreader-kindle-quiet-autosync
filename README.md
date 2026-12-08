@@ -44,7 +44,7 @@ KOReader stays responsive the whole time: nothing blocks the UI while waiting.
    ```sh
    grep autosync-quiet /mnt/us/koreader/crash.log
    ```
-   - `patched kosync (v1.1)` / `patched cwasync (v1.1)` means it's active.
+   - `patched kosync (v1.3)` / `patched cwasync (v1.3)` means it's active.
    - `NOT patching …` means KOReader or the plugin changed, so the patch stays out of the way.
 
 A typical wake-up then looks like this:
@@ -71,6 +71,13 @@ Delete the file and restart KOReader.
 - Tested on a Kindle Paperwhite 4 (FW 5.17.1) with KOReader v2026.07.2 and `cwasync`. The `kosync` path uses the same plugin interface, but feedback is welcome.
 - If you wake the Kindle again while a sleep push is still running, the newer sync takes over. Nothing is lost: the next sync pushes/pulls again.
 - Kindle system status bar (clock, Wi-Fi icon) drawn over KOReader when Wi-Fi changes state: that's a different issue, fixed in KOReader itself by [koreader/koreader#15846](https://github.com/koreader/koreader/pull/15846). It's in nightlies and in the next stable release after v2026.07.2.
+
+## Changes
+
+- **1.3:** retries a failed Wi-Fi connection up to 2 more times, once the Kindle's Wi-Fi service answers again. Right after Wi-Fi is switched on, or after a wake-up, wifid sometimes restarts and doesn't answer for a few seconds. The first scan then comes back empty, and KOReader reports `Connection failed` within a second, even at home.
+- **1.2:** fixes automatic syncs being skipped after some wake-ups, with `Wi-Fi didn't connect within 60 s` in the log every time. On a Kindle, `NetworkMgr:isWifiOn()` is also true when the Wi-Fi module is loaded but idle, so v1.1 waited for a connection nobody was making. The patch now decides by "connected" (`isConnected()`) and by KOReader's own pending connection attempt.
+- **1.1:** restarts a connection that the Kindle made on its own (after a hibernation wake-up), because that connection may not work.
+- **1.0:** first release.
 
 ## License
 

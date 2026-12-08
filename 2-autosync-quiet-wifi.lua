@@ -1,5 +1,5 @@
 --[[
-2-autosync-quiet-wifi.lua: a KOReader user patch for Kindle (version 1.1)
+2-autosync-quiet-wifi.lua: a KOReader user patch for Kindle (version 1.3)
 
 Makes automatic progress sync quiet, and keeps Wi-Fi off between syncs. It works with
 KOReader's built-in "Progress sync" plugin (kosync) and with the "CWA Progress Sync" plugin
@@ -11,10 +11,12 @@ wake = pull) runs as one quiet sequence:
      The stock plugins pull 1 s after wake-up, while wifid may still be unavailable.
      The scan then comes back empty and you get "Connection failed" after a wake-up,
      until you toggle Wi-Fi by hand (cf. koreader/koreader#12834).
-  2. If Wi-Fi is off, switch it on (NetworkMgr:beforeWifiAction). If Wi-Fi is up but
-     KOReader never asked for it, restart it first. After a hibernation wake-up (or a
-     wifid restart) the Kindle reconnects to a known network on its own, and that
-     connection may not work until Wi-Fi is switched on properly.
+  2. If Wi-Fi isn't connected, switch it on (NetworkMgr:beforeWifiAction). If it is
+     connected but KOReader never asked for it, restart it first. After a hibernation
+     wake-up (or a wifid restart) the Kindle reconnects to a known network on its own,
+     and that connection may not work until Wi-Fi is switched on properly.
+     If the attempt fails at once (the Kindle's wifid sometimes restarts just then and
+     the scan comes back empty), try again when wifid answers, up to 3 attempts.
   3. Wait until the sync server answers (curl in the background, any HTTP status counts).
      That's useful when the server sits behind a VPN or a slow DNS.
   4. Pull or push.
@@ -59,6 +61,9 @@ local TAG = "autosync-quiet: "
 -- One sequence at a time (across plugins; use auto sync in only one of them).
 local seq_token = 0
 local seq_active = false
+-- Connection attempts per sync, and the pause before a retry (see retryWhenWifidReady).
+local MAX_ATTEMPTS = 3
+local RETRY_DELAY = 5
 local quiet_until = 0
 local function setQuiet(seconds) quiet_until = os.time() + seconds end
 local function clearQuiet() quiet_until = 0 end
@@ -199,7 +204,8 @@ local net_hooks_installed = false
 local function installNetworkHooks(NetworkMgr)
     if net_hooks_installed then return end
     net_hooks_installed = true
-    pcall(function() user_wifi = NetworkMgr:isWifiOn() and true or false end) -- on at start: assume yours
+    -- connected at start: assume yours (isWifiOn() would also be true with Wi-Fi idle, see backgroundSync)
+    pcall(function() user_wifi = NetworkMgr:isConnected() and true or false end)
     koreader_wifi = user_wifi
     local orig_enable = NetworkMgr.enableWifi
     NetworkMgr.enableWifi = function(mgr, wifi_cb, interactive, ...)
@@ -374,50 +380,87 @@ local function patchSyncPlugin(Plugin, name)
             later(first_delay, label .. " connect wait", check)
         end
 
-        -- Wi-Fi the Kindle brought up by itself (see koreader_wifi): switch it off, wait
-        -- until it's down, then connect properly. Once per sequence.
+        -- Note: on a Kindle, NetworkMgr:isWifiOn() only means "the wlan0 interface exists"
+        -- (the Wi-Fi module is loaded). That is also true right after a wake-up and after
+        -- Wi-Fi was switched off, while nothing is trying to connect. So the decisions
+        -- below use isConnected() (wlan0 has an address) and NetworkMgr.pending_connection
+        -- (KOReader's own attempt is running), never isWifiOn(). v1.1 waited for "Wi-Fi
+        -- that is on" to connect by itself and skipped every sync after 60 s.
         local restarted = false
-        local connect
+        local switchOn
+        local attempts = 0
+
+        -- Retry after a failed attempt, once wifid answers again. Seen in practice: right
+        -- after Wi-Fi is switched on (or after a wake-up) the Kindle's wifid restarts and
+        -- doesn't answer lipc for a few seconds, so the scan comes back empty and KOReader
+        -- gives up within a second ("Initial Wi-Fi scan yielded no results" -> "Connection
+        -- failed"). A few seconds later the same attempt works.
+        local function retryWhenWifidReady()
+            local tries = 0
+            local function poll()
+                if my ~= seq_token then return end
+                if wifidReady() or tries >= 20 then
+                    return later(2, label .. " connect", switchOn)
+                end
+                tries = tries + 1
+                later(1, label .. " wifid poll", poll)
+            end
+            later(RETRY_DELAY, label .. " wifid poll", poll)
+        end
+
+        -- Switch Wi-Fi on the normal way (beforeWifiAction). If KOReader is already
+        -- connecting (an earlier sync, or you), don't start a second attempt: it would get
+        -- "A previous connection attempt is still ongoing!" and drop our callback.
+        switchOn = function()
+            if my ~= seq_token then return end
+            if NetworkMgr.pending_connection then
+                logger.info(TAG .. label .. ": a connection attempt is already running, waiting for it")
+                return waitUntilConnected(0)
+            end
+            attempts = attempts + 1
+            local r = NetworkMgr:beforeWifiAction(whenReachableOnce)
+            if r == false then
+                if attempts < MAX_ATTEMPTS then
+                    logger.warn(TAG .. label .. ": Wi-Fi connection failed (attempt " .. attempts .. "), retrying")
+                    return retryWhenWifidReady()
+                end
+                logger.warn(TAG .. label .. ": Wi-Fi connection failed " .. attempts .. " times (no known network?), skipping")
+                turnOffUnlessYours(label) -- normally the backend already did
+                seq_active = false
+                setQuiet(5) -- the error pop-up may come just after
+            else
+                waitUntilConnected(4) -- fallback, in case the callback gets dropped
+            end
+        end
+
+        -- A connection the Kindle made by itself (see koreader_wifi): switch Wi-Fi off,
+        -- wait until the address is gone, then switch it on properly. Once per sequence.
         local function restartStrayWifi()
             restarted = true
-            logger.info(TAG .. label .. ": Wi-Fi was brought up by the Kindle itself, restarting it")
+            logger.info(TAG .. label .. ": Wi-Fi was connected by the Kindle itself, restarting it")
             NetworkMgr:disableWifi()
             local tries = 0
             local function waitOff()
                 if my ~= seq_token then return end
-                if NetworkMgr:isWifiOn() and tries < 10 then
+                if NetworkMgr:isConnected() and tries < 10 then
                     tries = tries + 1
                     return later(1, label .. " Wi-Fi off wait", waitOff)
                 end
-                later(2, label .. " connect", connect)
+                later(2, label .. " connect", switchOn)
             end
             later(1, label .. " Wi-Fi off wait", waitOff)
         end
 
-        connect = function()
+        local function connect()
             if my ~= seq_token then return end
-            if not restarted and not koreader_wifi and not user_wifi and NetworkMgr:isWifiOn() then
-                return restartStrayWifi()
-            end
             if NetworkMgr:isConnected() then
-                logger.info(TAG .. label .. ": Wi-Fi already connected")
-                whenReachableOnce()
-            elseif NetworkMgr:isWifiOn() then
-                -- already connecting (an earlier sync, the Kindle itself after a wake-up,
-                -- or you): don't start a second attempt
-                logger.info(TAG .. label .. ": Wi-Fi already on, waiting for the connection")
-                waitUntilConnected(0)
-            else
-                local r = NetworkMgr:beforeWifiAction(whenReachableOnce)
-                if r == false then
-                    logger.warn(TAG .. label .. ": Wi-Fi connection failed (no known network?)")
-                    turnOffUnlessYours(label) -- normally the backend already did
-                    seq_active = false
-                    setQuiet(5) -- the error pop-up may come just after
-                else
-                    waitUntilConnected(4) -- fallback, in case the callback gets dropped
+                if not restarted and not koreader_wifi and not user_wifi then
+                    return restartStrayWifi()
                 end
+                logger.info(TAG .. label .. ": Wi-Fi already connected")
+                return whenReachableOnce()
             end
+            switchOn()
         end
 
         if not wait_wifid then
@@ -516,7 +559,7 @@ local function patchSyncPlugin(Plugin, name)
         return orig_connected(self, ...)
     end
 
-    logger.info(TAG .. "patched " .. name .. " (v1.1)")
+    logger.info(TAG .. "patched " .. name .. " (v1.3)")
 end
 
 userpatch.registerPatchPluginFunc("kosync", function(Plugin) patchSyncPlugin(Plugin, "kosync") end)
