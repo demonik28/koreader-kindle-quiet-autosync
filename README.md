@@ -5,7 +5,7 @@ A KOReader [user patch](https://koreader.rocks/user_guide/#L2-userpatches) for K
 It works with:
 - KOReader's built-in **Progress sync** plugin (`kosync`)
 - the **CWA Progress Sync** plugin from [Calibre-Web-Automated](https://github.com/crocodilestick/Calibre-Web-Automated) (`cwasync`)
-- the **BookOrbit Sync** plugin from [BookOrbit](https://github.com/bookorbit/bookorbit) (`bookorbit`), new in 1.4 and **not tested on a device yet**, see [BookOrbit](#bookorbit-untested)
+- the **BookOrbit Sync** plugin from [BookOrbit](https://github.com/bookorbit/bookorbit) (`bookorbit`), new in 1.4 and as tested by @MikeVensel in [#1](https://github.com/demonik28/koreader-kindle-quiet-autosync/issues/1) seems to be working.
 
 ## Why
 
