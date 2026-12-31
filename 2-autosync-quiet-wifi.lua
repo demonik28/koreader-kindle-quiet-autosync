@@ -3,10 +3,10 @@
 
 Makes automatic progress sync quiet, and keeps Wi-Fi off between syncs. It works with
 KOReader's built-in "Progress sync" plugin (kosync), with the "CWA Progress Sync" plugin
-from Calibre-Web-Automated (cwasync) and, untested so far, with the "BookOrbit Sync"
+from Calibre-Web-Automated (cwasync), and with the "BookOrbit Sync"
 plugin (bookorbit, see "BookOrbit" below).
 
-What it does: with auto sync on, every automatic sync (open a book = pull, sleep = push,
+What it does: with auto sync on, kosync/cwasync automatic syncs (open a book = pull, sleep = push,
 wake = pull, and with cwasync also closing a book = push) runs as one quiet sequence:
   1. On wake-up only: wait until the Kindle's Wi-Fi service (wifid) answers lipc queries.
      The stock plugins pull 1 s after wake-up, while wifid may still be unavailable.
@@ -58,7 +58,7 @@ sent by a quiet sequence (steps 2-5), or by whichever sync reaches the server fi
 During these background syncs the routine Wi-Fi pop-ups ("Connecting to Wi-Fi…",
 "Scanning for networks…", "Connecting to network <SSID>…") and network errors are
 hidden; they're written to crash.log instead. Away from home without a known network you
-would otherwise get an error on every wake / open / sleep. Manual syncs (menu or gesture)
+would otherwise get an error on every wake / open / sleep. Manual kosync/cwasync syncs (menu or gesture)
 behave as usual, and Wi-Fi they had to switch on goes off afterwards. The "jump to the
 newer position?" question is not touched.
 
@@ -67,11 +67,12 @@ ON, and Settings -> Network -> "Action when Wi-Fi is off" = turn on; "Action whe
 with Wi-Fi" = turn off. Enable auto sync in ONE of these plugins only. On other devices
 the patch does nothing (it relies on Kindle's wifid and curl).
 
-BookOrbit (written from the plugin's source, v2.6.0; not tested on a device yet): the
+BookOrbit (written from the plugin's source, v2.6.0; reported working on a Kindle
+by @MikeVensel in issue #1; broader testing is welcome): the
 plugin queues what it sends (progress, highlights, reading time) and only sends that
 queue when Wi-Fi is already on. With the patch:
   - open a book: send the queue, then pull (after BookOrbit has matched the book);
-  - wake: steps 1-5 as above, send the queue, then pull;
+  - wake: wait for wifid and prepare Wi-Fi as above, send the queue, then pull;
   - sleep: switch Wi-Fi on and send the queue.
 Wi-Fi goes off once BookOrbit's sync jobs are done. Closing a book doesn't switch Wi-Fi
 on: BookOrbit keeps that progress queued and sends it with the next sync (e.g. when you
